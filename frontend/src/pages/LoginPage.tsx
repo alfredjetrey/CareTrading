@@ -1,12 +1,25 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { authApi } from '../api/endpoints';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorMessage } from '../components/ErrorMessage';
+
+/** Fixed messages for ?sso_error=. The URL value is never displayed itself. */
+const SSO_ERRORS: Record<string, string> = {
+  failed: 'Company sign-in did not complete. Please try again.',
+  no_role: 'Your company account has not been given access to CareTrading. Ask your administrator.',
+  disabled: 'Your CareTrading account is disabled. Ask your administrator.',
+  mfa_required: 'Company sign-in needs multi-factor authentication. Turn it on and try again.',
+};
 
 export default function LoginPage() {
   const { login, status } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [params] = useSearchParams();
+  const sso = useQuery({ queryKey: ['sso-config'], queryFn: authApi.ssoConfig, staleTime: Infinity, retry: false });
+  const ssoError = SSO_ERRORS[params.get('sso_error') ?? ''];
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -35,6 +48,20 @@ export default function LoginPage() {
     <section className="auth-card card">
       <h1>Sign in</h1>
       <p className="muted">Secure access to your CareTrading account.</p>
+      {ssoError && (
+        <div className="alert alert--error" role="alert">
+          {ssoError}
+        </div>
+      )}
+      {sso.data?.enabled && (
+        <>
+          {/* A full-page navigation, not fetch: the server redirects to the identity provider. */}
+          <a className="btn btn--sso" href="/api/auth/sso/login">
+            {sso.data.label}
+          </a>
+          <p className="divider">or use a CareTrading password</p>
+        </>
+      )}
       <form onSubmit={onSubmit} noValidate>
         <label>
           Username

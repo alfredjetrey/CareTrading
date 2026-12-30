@@ -33,3 +33,9 @@ Preferred: federate with the corporate IdP (OIDC) and keep local RBAC. Alternati
 
 ## Tests
 `test/auth.test.js` uses in-memory fakes (`test/fakes.js`) that mirror the SQL semantics, including reuse detection.
+
+## Single sign-on (`src/sso.js`)
+- Keep: PKCE, `state`, `nonce`, pinned issuer and audience, default-deny role mapping.
+- Match federated users on `(issuer, subject)` only. Never link by username or e-mail, and never store e-mail addresses.
+- The state cookie is `SameSite=Lax` on purpose (the provider redirects back); the refresh cookie stays `Strict`.
+- Tests: `test/sso.test.js` runs the whole flow against an in-memory provider.

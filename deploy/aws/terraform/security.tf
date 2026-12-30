@@ -144,6 +144,23 @@ resource "aws_vpc_security_group_egress_rule" "app_egress" {
   ip_protocol       = "-1"
 }
 
+# SSO: HTTPS egress (via NAT) to the identity provider, for auth-service only.
+resource "aws_security_group" "auth_idp" {
+  count       = var.app_sso_issuer == "" ? 0 : 1
+  name_prefix = "${local.name}-idp-"
+  vpc_id      = module.vpc.vpc_id
+  description = "auth-service: outbound HTTPS to the OIDC provider"
+}
+
+resource "aws_vpc_security_group_egress_rule" "auth_idp_https" {
+  count             = var.app_sso_issuer == "" ? 0 : 1
+  security_group_id = aws_security_group.auth_idp[0].id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
 resource "aws_security_group" "postgres" {
   name_prefix = "${local.name}-pg-"
   vpc_id      = module.vpc.vpc_id

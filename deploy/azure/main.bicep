@@ -37,6 +37,12 @@ param imageTag string
 @description('PostgreSQL administrator password (from the pipeline secret store, never committed).')
 param pgAdminPassword string
 
+@description('OIDC issuer for application single sign-on (https). Empty = SSO off.')
+param ssoIssuer string = ''
+param ssoClientId string = ''
+@description('Public URL of the app, e.g. https://trade.example.com (used for the SSO redirect URI).')
+param appUrl string = ''
+
 var name = 'caretrading-${environment}'
 var internal = exposure == 'intranet'
 
@@ -198,6 +204,13 @@ var secretRefs = [
   { name: 'mongo-url', keyVaultUrl: '${kv}secrets/MONGO-URL', identity: appIdentity.id }
   { name: 'audit-hmac', keyVaultUrl: '${kv}secrets/AUDIT-HMAC-KEY', identity: appIdentity.id }
 ]
+// Public client with PKCE: no client secret to store.
+var ssoEnv = empty(ssoIssuer) ? [] : [
+  { name: 'SSO_ENABLED', value: 'true' }
+  { name: 'OIDC_ISSUER', value: ssoIssuer }
+  { name: 'OIDC_CLIENT_ID', value: ssoClientId }
+  { name: 'OIDC_REDIRECT_URI', value: '${appUrl}/api/auth/sso/callback' }
+]
 var commonEnv = [
   { name: 'NODE_ENV', value: 'production' }
   { name: 'TRUST_PROXY_HOPS', value: '2' }
@@ -212,7 +225,7 @@ var commonEnv = [
 var apps = [
   { name: 'web', image: 'web', port: 8080, external: true, env: [{ name: 'API_UPSTREAM', value: 'gateway:80' }, { name: 'TRUSTED_PROXY_CIDR', value: '10.60.0.0/16' }] }
   { name: 'gateway', image: 'api-gateway', port: 8080, external: false, env: concat(commonEnv, [{ name: 'TRUST_PROXY_HOPS', value: '1' }, { name: 'AUTH_SERVICE_URL', value: 'http://auth' }, { name: 'TRADING_SERVICE_URL', value: 'http://trading' }]) }
-  { name: 'auth', image: 'auth-service', port: 4001, external: false, env: concat(commonEnv, [{ name: 'PORT', value: '4001' }, { name: 'PGUSER', value: 'ct_auth_app' }, { name: 'PGPASSWORD', secretRef: 'auth-db-password' }, { name: 'JWT_PRIVATE_KEY', secretRef: 'jwt-key' }]) }
+  { name: 'auth', image: 'auth-service', port: 4001, external: false, env: concat(commonEnv, [{ name: 'PORT', value: '4001' }, { name: 'PGUSER', value: 'ct_auth_app' }, { name: 'PGPASSWORD', secretRef: 'auth-db-password' }, { name: 'JWT_PRIVATE_KEY', secretRef: 'jwt-key' }], ssoEnv) }
   { name: 'trading', image: 'trading-service', port: 4002, external: false, env: concat(commonEnv, [{ name: 'PORT', value: '4002' }, { name: 'PGUSER', value: 'ct_trading_app' }, { name: 'PGPASSWORD', secretRef: 'trading-db-password' }, { name: 'MONGO_URL', secretRef: 'mongo-url' }, { name: 'MONGO_DB', value: 'caretrading' }, { name: 'STARTING_CASH', value: '100000.00' }]) }
   { name: 'audit', image: 'audit-service', port: 4003, external: false, env: concat(commonEnv, [{ name: 'PORT', value: '4003' }, { name: 'MONGO_URL', secretRef: 'mongo-url' }, { name: 'AUDIT_HMAC_KEY', secretRef: 'audit-hmac' }, { name: 'MONGO_DB', value: 'caretrading' }]) }
 ]

@@ -7,6 +7,8 @@ export interface User {
   displayName: string;
   role: Role;
   status: 'active' | 'disabled';
+  /** 'oidc' accounts sign in through the company identity provider. */
+  identityProvider?: 'local' | 'oidc';
   lastLoginAt: string | null;
   createdAt: string;
 }

@@ -5,6 +5,7 @@
  * hasher) so it is fully unit-testable without a database.
  *
  * Public routes  : POST /api/auth/register | login | refresh | logout
+ * Single sign-on : GET /api/auth/sso/config | login | callback   (see sso.js)
  * Authenticated  : GET /api/auth/me, POST /api/auth/change-password
  * Admin only     : GET /api/auth/users, PATCH /api/auth/users/:id
  * Internal only  : GET /.well-known/jwks.json  (blocked at the gateway)
@@ -35,6 +36,7 @@ import {
 } from '@caretrading/shared';
 import { signAccessToken, newRefreshToken, hashRefreshToken, refreshCookieOptions, REFRESH_COOKIE } from './tokens.js';
 import * as defaultHasher from './password.js';
+import { createOidcClient, ssoCookieOptions, SsoError, SSO_COOKIE } from './sso.js';
 
 // ------------------------------------------------------------------ schemas
 const username = z
@@ -71,6 +73,7 @@ const publicUser = (u) => ({
   displayName: u.displayName,
   role: u.role,
   status: u.status,
+  identityProvider: u.identityProvider ?? 'local',
   lastLoginAt: u.lastLoginAt ?? null,
   createdAt: u.createdAt,
 });
@@ -167,7 +170,9 @@ export function createApp(deps) {
   r.post('/login', credentialLimiter, validate({ body: loginSchema }), async (req, res) => {
     const { username: name, password: pwd } = req.valid.body;
     const genericFail = () => unauthorized('Invalid username or password'); // same message for every failure
-    const user = await users.findByUsername(name);
+    const found = await users.findByUsername(name);
+    // Federated accounts have no password: treat them like unknown users.
+    const user = found?.identityProvider === 'oidc' ? null : found;
 
     if (!user) {
       await hasher.dummyVerify(pwd); // equalise timing
@@ -214,6 +219,13 @@ export function createApp(deps) {
       await tokens.revokeAllForUser(result.userId);
       throw unauthorized('Session expired');
     }
+    // SSO sessions have an absolute age limit, so that removing someone at the
+    // identity provider takes effect without waiting for the refresh lifetime.
+    if (user.identityProvider === 'oidc' && Date.now() - new Date(user.lastLoginAt).getTime() > config.sso.sessionHours * 3600_000) {
+      await tokens.revokeAllForUser(user.id);
+      res.clearCookie(REFRESH_COOKIE, refreshCookieOptions(config.cookieSecure, 0));
+      throw unauthorized('Session expired');
+    }
     res.cookie(REFRESH_COOKIE, token, refreshCookieOptions(config.cookieSecure, refreshMaxAgeMs));
     res.json({
       accessToken: await signAccessToken(keys, user, config.accessTokenTtlSec),
@@ -242,6 +254,7 @@ export function createApp(deps) {
   r.post('/change-password', requireAuth, credentialLimiter, validate({ body: changePasswordSchema }), async (req, res) => {
     const { currentPassword, newPassword } = req.valid.body;
     const user = await users.findById(req.user.id);
+    if (user?.identityProvider === 'oidc') throw badRequest('Your password is managed by your organisation sign-in');
     if (!user || !(await hasher.verifyPassword(currentPassword, user.passwordHash))) {
       audit.record({ type: 'auth.password_change', outcome: 'failure', actorId: req.user.id, requestId: req.id });
       throw unauthorized('Current password is incorrect');
@@ -265,6 +278,9 @@ export function createApp(deps) {
     const { id } = req.valid.params;
     // Prevent an admin from locking themselves out / removing the last admin path.
     if (id === req.user.id) throw forbidden('Administrators cannot change their own role or status');
+    if (req.valid.body.role && (await users.findById(id))?.identityProvider === 'oidc') {
+      throw conflict('This role is managed by the identity provider');
+    }
     const updated = await users.update(id, req.valid.body);
     if (!updated) throw notFound('User not found');
     if (req.valid.body.status === 'disabled' || req.valid.body.role) await tokens.revokeAllForUser(id); // force re-login
@@ -279,6 +295,51 @@ export function createApp(deps) {
     });
     res.json({ user: publicUser(updated) });
   });
+
+  // ------------------------------------------------------------------ SSO
+  const oidc = config.sso?.enabled ? (deps.oidc ?? createOidcClient(config.sso)) : null;
+  r.get('/sso/config', (_req, res) => res.json(oidc ? { enabled: true, label: config.sso.label } : { enabled: false }));
+
+  if (oidc) {
+    const fail = (req, res, code, err) => {
+      req.log.warn({ securityEvent: 'sso_failure', reason: err?.message }, 'SSO sign-in failed');
+      audit.record({ type: 'auth.sso_login', outcome: code === 'failed' ? 'failure' : 'denied', requestId: req.id, metadata: { reason: code } });
+      metrics?.securityEvents.inc({ type: 'login_failure' });
+      res.redirect(303, `/login?sso_error=${code}`);
+    };
+
+    r.get('/sso/login', credentialLimiter, async (req, res) => {
+      try {
+        const { url, cookie } = await oidc.start();
+        res.cookie(SSO_COOKIE, cookie, ssoCookieOptions(config.cookieSecure));
+        res.redirect(303, url);
+      } catch (err) {
+        fail(req, res, 'failed', err);
+      }
+    });
+
+    r.get('/sso/callback', credentialLimiter, async (req, res) => {
+      const str = (v) => (typeof v === 'string' && v.length <= 4096 ? v : undefined);
+      res.clearCookie(SSO_COOKIE, ssoCookieOptions(config.cookieSecure)); // single use
+      try {
+        const identity = await oidc.complete({ code: str(req.query.code), state: str(req.query.state), cookie: req.cookies?.[SSO_COOKIE] });
+        let user = await users.findByExternal(identity.issuer, identity.subject);
+        if (!user) user = await users.createExternal(identity);
+        else if (user.role !== identity.role || user.displayName !== identity.displayName) {
+          if (user.role !== identity.role) await tokens.revokeAllForUser(user.id);
+          user = await users.syncExternal(user.id, identity);
+        }
+        if (!user) return fail(req, res, 'failed', new Error('provisioning conflict'));
+        if (user.status !== 'active') return fail(req, res, 'disabled');
+        await users.recordSuccessfulLogin(user.id);
+        audit.record({ type: 'auth.sso_login', outcome: 'success', actorId: user.id, actorRole: user.role, requestId: req.id });
+        await issueSession(res, user); // sets the refresh cookie; the SPA restores the session
+        res.redirect(303, '/');
+      } catch (err) {
+        fail(req, res, err instanceof SsoError ? err.code : 'failed', err);
+      }
+    });
+  }
 
   app.use('/api/auth', r);
   app.use(notFoundHandler);

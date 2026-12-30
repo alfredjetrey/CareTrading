@@ -58,13 +58,15 @@ export default function AdminUsersPage() {
                   <tr key={u.id}>
                     <td>
                       <code>{u.username}</code>
+                      {u.identityProvider === 'oidc' && <span className="licence-tag">SSO</span>}
                     </td>
                     <td>{u.displayName}</td>
                     <td>
                       <select
                         aria-label={`Role for ${u.username}`}
                         value={u.role}
-                        disabled={self || update.isPending}
+                        disabled={self || update.isPending || u.identityProvider === 'oidc'}
+                        title={u.identityProvider === 'oidc' ? 'Managed by the identity provider' : undefined}
                         onChange={(e) => update.mutate({ id: u.id, role: e.target.value as Role })}
                       >
                         {ROLES.map((r) => (

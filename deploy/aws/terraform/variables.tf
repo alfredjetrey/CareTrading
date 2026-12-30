@@ -87,6 +87,28 @@ variable "oidc_client_secret" {
   sensitive = true
 }
 
+# ---- Application single sign-on (separate app registration from Verified Access).
+variable "app_sso_issuer" {
+  description = "OIDC issuer for signing in to CareTrading itself. Empty = SSO off."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.app_sso_issuer == "" || startswith(var.app_sso_issuer, "https://")
+    error_message = "app_sso_issuer must use https."
+  }
+}
+
+variable "app_sso_client_id" {
+  type    = string
+  default = ""
+}
+
+variable "app_sso_client_secret_arn" {
+  description = "Secrets Manager secret (encrypted with a key the execution role can use) holding the client secret. Empty = public client with PKCE."
+  type        = string
+  default     = ""
+}
+
 variable "secrets_version" {
   description = "Increment to rotate generated application secrets (write-only attributes)."
   type        = number

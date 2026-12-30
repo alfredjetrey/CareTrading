@@ -3,6 +3,7 @@ import { api, session } from './client';
 import type { AuditEvent, Instrument, LicenceGrant, Order, Portfolio, Quote, Role, Sector, Session, Side, User } from './types';
 
 export const authApi = {
+  ssoConfig: () => api<{ enabled: boolean; label?: string }>('/auth/sso/config', { auth: false }),
   async login(username: string, password: string) {
     const s = await api<Session>('/auth/login', { method: 'POST', body: { username, password }, auth: false });
     session.set(s);

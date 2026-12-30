@@ -52,6 +52,12 @@ export default function ProfilePage() {
             <dd>{fmtDate(user.createdAt)}</dd>
           </dl>
         </section>
+        {user.identityProvider === 'oidc' ? (
+          <section className="card">
+            <h2>Sign-in</h2>
+            <p>You sign in with your company account. Your password, multi-factor settings and role are managed there.</p>
+          </section>
+        ) : (
         <form className="card form" onSubmit={onSubmit}>
           <h2>Change password</h2>
           <label>
@@ -68,6 +74,7 @@ export default function ProfilePage() {
             {busy ? 'Updating…' : 'Update password'}
           </button>
         </form>
+        )}
       </div>
     </>
   );

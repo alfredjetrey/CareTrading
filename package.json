@@ -15,6 +15,7 @@
     "frontend"
   ],
   "scripts": {
+    "setup:sso": "node scripts/setup-sso.mjs",
     "setup": "node scripts/generate-env.mjs",
     "dev": "docker compose up --build",
     "down": "docker compose down",

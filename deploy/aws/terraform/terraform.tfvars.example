@@ -9,3 +9,9 @@ cloudfront_certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/REP
 intranet_cidrs       = ["10.0.0.0/8"]
 alert_email          = "secops-alerts@caretrading.example"
 image_tag            = "set-by-ci"
+
+# Application single sign-on (optional). Register the redirect URI
+# https://<domain_name>/api/auth/sso/callback with your identity provider.
+# app_sso_issuer            = "https://login.microsoftonline.com/<tenant-id>/v2.0"
+# app_sso_client_id         = "<application-client-id>"
+# app_sso_client_secret_arn = "arn:aws:secretsmanager:<region>:<account>:secret:<name>"

@@ -17,6 +17,16 @@ export function fakeUserRepo() {
       rows.set(u.id, u);
       return u;
     },
+    async findByExternal(issuer, subject) {
+      return [...rows.values()].find((u) => u.externalIssuer === issuer && u.externalSubject === subject) ?? null;
+    },
+    async createExternal({ issuer, subject, username, displayName, role }) {
+      const u = await this.create({ username, displayName, passwordHash: null, role });
+      return u && Object.assign(u, { identityProvider: 'oidc', externalIssuer: issuer, externalSubject: subject });
+    },
+    async syncExternal(id, { displayName, role }) {
+      return Object.assign(rows.get(id), { displayName, role });
+    },
     async recordFailedLogin(id, max, mins) {
       const u = rows.get(id);
       u.failedLogins += 1;

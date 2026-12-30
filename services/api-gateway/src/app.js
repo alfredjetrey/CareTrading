@@ -93,7 +93,7 @@ export function createApp({ config, logger, auth, metrics }) {
   // --- 6. Rate limits (per IP). Cluster-wide limits are enforced again by AWS WAF.
   const limitHandler = (_req, _res, next) => next(new AppError(429, 'RATE_LIMITED', 'Too many requests, please slow down'));
   app.use('/api', rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler }));
-  app.use(['/api/auth/login', '/api/auth/register', '/api/auth/refresh'], rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler }));
+  app.use(['/api/auth/login', '/api/auth/register', '/api/auth/refresh', '/api/auth/sso/login', '/api/auth/sso/callback'], rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false, handler: limitHandler }));
 
   // --- 7. Reject oversized bodies before they reach any service.
   app.use((req, _res, next) => {

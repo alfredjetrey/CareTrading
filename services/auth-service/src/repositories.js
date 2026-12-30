@@ -5,7 +5,8 @@
  */
 
 const USER_COLUMNS = `id, username, display_name AS "displayName", password_hash AS "passwordHash", role, status,
-  failed_logins AS "failedLogins", locked_until AS "lockedUntil", last_login_at AS "lastLoginAt", created_at AS "createdAt"`;
+  failed_logins AS "failedLogins", locked_until AS "lockedUntil", last_login_at AS "lastLoginAt", created_at AS "createdAt",
+  identity_provider AS "identityProvider"`;
 
 /** @param {import('pg').Pool} pool */
 export function createUserRepo(pool) {
@@ -26,6 +27,31 @@ export function createUserRepo(pool) {
         [username, displayName, passwordHash, role],
       );
       return rows[0] ?? null;
+    },
+    /** Federated accounts are matched ONLY on (issuer, subject). */
+    async findByExternal(issuer, subject) {
+      const { rows } = await pool.query(
+        `SELECT ${USER_COLUMNS} FROM auth.users WHERE identity_provider = 'oidc' AND external_issuer = $1 AND external_subject = $2`,
+        [issuer, subject],
+      );
+      return rows[0] ?? null;
+    },
+    /** Just-in-time provisioning. Returns null on any clash. */
+    async createExternal({ issuer, subject, username, displayName, role }) {
+      const { rows } = await pool.query(
+        `INSERT INTO auth.users (username, display_name, role, identity_provider, external_issuer, external_subject)
+         VALUES ($1, $2, $3, 'oidc', $4, $5) ON CONFLICT DO NOTHING RETURNING ${USER_COLUMNS}`,
+        [username, displayName, role, issuer, subject],
+      );
+      return rows[0] ?? null;
+    },
+    /** The identity provider is the source of truth for name and role. */
+    async syncExternal(id, { displayName, role }) {
+      const { rows } = await pool.query(
+        `UPDATE auth.users SET display_name = $2, role = $3, updated_at = now() WHERE id = $1 RETURNING ${USER_COLUMNS}`,
+        [id, displayName, role],
+      );
+      return rows[0];
     },
     /** Atomically increments failures and applies the lockout window. */
     async recordFailedLogin(id, maxAttempts, lockMinutes) {

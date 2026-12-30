@@ -112,6 +112,17 @@ paths:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, properties: { currentPassword: { type: string }, newPassword: { type: string } } } } }
       responses: { '204': { description: Changed }, '400': { $ref: '#/components/responses/Error' }, '401': { $ref: '#/components/responses/Error' } }
+  /auth/sso/config:
+    get: { summary: Whether single sign-on is enabled and the button label (public), responses: { '200': { description: OK } } }
+  /auth/sso/login:
+    get: { summary: 'Start OpenID Connect sign-in (public; redirects to the identity provider with PKCE)', responses: { '303': { description: Redirect }, '429': { $ref: '#/components/responses/Error' } } }
+  /auth/sso/callback:
+    get:
+      summary: 'Identity provider redirect target; sets the refresh cookie, then redirects to / or /login?sso_error=failed|no_role|disabled|mfa_required'
+      parameters:
+        - { in: query, name: code, schema: { type: string } }
+        - { in: query, name: state, schema: { type: string } }
+      responses: { '303': { description: Redirect } }
   /auth/users:
     get:
       summary: List users (admin)

@@ -103,7 +103,18 @@ services:
       NODE_ENV: staging
       SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
-    networks: [backend, data]
+      # Single sign-on (off unless SSO_ENABLED=true; see scripts/setup-sso.mjs).
+      SSO_ENABLED: ${SSO_ENABLED:-false}
+      SSO_BUTTON_LABEL: ${SSO_BUTTON_LABEL:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_DISCOVERY_URL: ${OIDC_DISCOVERY_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-http://localhost:8080/api/auth/sso/callback}
+      OIDC_ROLE_CLAIM: ${OIDC_ROLE_CLAIM:-roles}
+      SSO_REQUIRE_MFA: ${SSO_REQUIRE_MFA:-false}
+    # "idp" gives this service (only) a route out to the identity provider.
+    networks: [backend, data, idp]
     depends_on: { db-init: { condition: service_completed_successfully } }
     healthcheck: &hc
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/healthz"]
@@ -162,6 +173,22 @@ services:
       <<: *hc
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
 
+  # ------------------------------------- local test identity provider (opt-in)
+  # Started only with:  docker compose --profile sso up -d   (development only)
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3
+    profiles: [sso]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes: ["./.sso/realm-caretrading.json:/opt/keycloak/data/import/realm-caretrading.json:ro"]
+    ports: ["127.0.0.1:8081:8080"]
+    networks: [idp]
+    security_opt: ["no-new-privileges:true"]
+
   # ------------------------------------------------------------------ web tier
   web:
     <<: *hardening
@@ -203,6 +230,7 @@ networks:
   backend: { internal: true }
   data: { internal: true }
   ops: {}
+  idp: {}
 
 # Extra CA certificates for corporate TLS-inspecting proxies, used ONLY during
 # image builds (BuildKit secret). Empty file = not needed. See README.

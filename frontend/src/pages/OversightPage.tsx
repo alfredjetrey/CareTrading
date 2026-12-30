@@ -42,6 +42,7 @@ export default function OversightPage() {
               <select value={type} onChange={(e) => setType(e.target.value)}>
                 <option value="">All</option>
                 <option value="auth.login">auth.login</option>
+                <option value="auth.sso_login">auth.sso_login</option>
                 <option value="auth.register">auth.register</option>
                 <option value="auth.refresh.reuse_detected">auth.refresh.reuse_detected</option>
                 <option value="auth.password_change">auth.password_change</option>

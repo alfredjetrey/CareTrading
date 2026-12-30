@@ -48,12 +48,17 @@ locals {
     }
     auth = {
       image = "auth-service", port = 4001, cpu = 512, memory = 1024, sg = aws_security_group.services.id, min = 2, max = 6
-      env   = tomap({ PORT = "4001", PGUSER = "ct_auth_app", COOKIE_SECURE = "true" })
-      secrets = tomap({
+      env = tomap(merge({ PORT = "4001", PGUSER = "ct_auth_app", COOKIE_SECURE = "true" }, var.app_sso_issuer == "" ? {} : {
+        SSO_ENABLED       = "true"
+        OIDC_ISSUER       = var.app_sso_issuer
+        OIDC_CLIENT_ID    = var.app_sso_client_id
+        OIDC_REDIRECT_URI = "https://${var.domain_name}/api/auth/sso/callback"
+      }))
+      secrets = tomap(merge({
         PGPASSWORD             = "${local.app_secret}:AUTH_DB_PASSWORD::"
         JWT_PRIVATE_KEY        = "${local.app_secret}:JWT_PRIVATE_KEY::"
         INTERNAL_SERVICE_TOKEN = "${local.app_secret}:INTERNAL_SERVICE_TOKEN::"
-      })
+      }, var.app_sso_client_secret_arn == "" ? {} : { OIDC_CLIENT_SECRET = var.app_sso_client_secret_arn }))
     }
     trading = {
       image = "trading-service", port = 4002, cpu = 512, memory = 1024, sg = aws_security_group.services.id, min = 2, max = 10
@@ -158,7 +163,7 @@ resource "aws_iam_role_policy" "execution_secrets" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [local.app_secret, local.pg_master, local.docdb_master] },
+      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = concat([local.app_secret, local.pg_master, local.docdb_master], compact([var.app_sso_client_secret_arn])) },
       { Effect = "Allow", Action = ["kms:Decrypt"], Resource = [aws_kms_key.main.arn] }
     ]
   })
@@ -236,7 +241,8 @@ resource "aws_ecs_service" "svc" {
 
   network_configuration {
     subnets          = module.vpc.private_subnets
-    security_groups  = [each.value.sg]
+    # auth-service alone may reach the identity provider when SSO is on.
+    security_groups  = concat([each.value.sg], each.key == "auth" ? aws_security_group.auth_idp[*].id : [])
     assign_public_ip = false
   }
 

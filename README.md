@@ -148,6 +148,36 @@ This writes `certs/extra-ca.pem` (git- and docker-ignored). Compose passes it to
 └─ docker-compose.yml        Segmented, hardened local stack
 ```
 
+## Single sign-on (OpenID Connect)
+
+Optional sign-in through a company identity provider (Microsoft Entra ID, Okta, Keycloak, ...), alongside password accounts. `auth-service` runs the Authorization Code flow with PKCE and verifies the ID token (issuer, audience, signature, expiry, nonce); the browser never holds a provider token.
+
+**Try it locally with Keycloak** (development only; test users `sso.admin`, `sso.trader`, `sso.auditor`, password = `DEMO_USER_PASSWORD`):
+
+```powershell
+npm run setup:sso
+```
+```powershell
+docker compose --profile sso up -d
+```
+
+Keycloak takes about a minute to start the first time; a sign-in tried before then shows "did not complete".
+
+**Use a real provider:** register a web application with redirect URI `https://<your-domain>/api/auth/sso/callback`, create three app roles (`CareTrading.Admin`, `CareTrading.Trader`, `CareTrading.Auditor`), then set:
+
+| Setting | Meaning |
+|---|---|
+| `SSO_ENABLED` | `true` to switch on |
+| `OIDC_ISSUER` | e.g. `https://login.microsoftonline.com/<tenant-id>/v2.0` |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | from the app registration (secret optional with PKCE) |
+| `OIDC_REDIRECT_URI` | the callback URL above |
+| `OIDC_ROLE_CLAIM` | claim listing roles (default `roles`; dot paths allowed) |
+| `SSO_ROLE_ADMIN` / `_TRADER` / `_AUDITOR` | role values, if yours differ |
+| `SSO_REQUIRE_MFA` | `true` to require `mfa` in the token's `amr` claim (check your provider sends it) |
+| `SSO_SESSION_HOURS` | maximum session age (default 8) |
+
+Behaviour: users are created on first sign-in; anyone without a mapped role is refused; role changes come from the provider; SSO accounts have no password and are never merged with local accounts. No e-mail address is stored. In the cloud use the `app_sso_*` Terraform variables or the `sso*` Bicep parameters. If a TLS-inspecting proxy sits between `auth-service` and the provider, give the service the proxy CA with `NODE_EXTRA_CA_CERTS`.
+
 ## Roles & authorization
 
 | Capability | trader | auditor | admin |
@@ -221,7 +251,8 @@ The REST contract is documented in [`docs/openapi.yaml`](docs/openapi.yaml). `fr
 
 ## Known limitations / roadmap
 
-- **MFA / SSO:** not implemented in the app. Recommended: integrate the corporate IdP (OIDC) or add TOTP/WebAuthn to `auth-service`.
+- **MFA:** enforced by your identity provider for SSO users; local password accounts have no second factor.
+- **SSO sign-out and deprovisioning:** signing out ends the CareTrading session only, not the provider session. A user removed at the provider keeps access until the SSO session limit (`SSO_SESSION_HOURS`, default 8, counted from their latest sign-in). Disabling them on the Users page is immediate (within the 10-minute access token).
 - **Shared rate-limit and threat-guard state:** this state is kept per instance. For several replicas, move it to Redis or ElastiCache (the interface is ready). AWS WAF already enforces cluster-wide limits.
 - **Breached-password checks:** a small blocklist is used. A production system should query a k-anonymity breach API.
 - **Validation:** the Terraform and Bicep code is a reference design. It has not been applied to a real account. Run `terraform validate` and plan in a sandbox first. The Azure template creates the Front Door WAF policy, but you still need to attach it to a Front Door profile and route.
