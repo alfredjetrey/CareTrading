@@ -1,0 +1,14 @@
+{
+  "name": "@caretrading/database",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PostgreSQL migrations and MongoDB bootstrap for CareTrading",
+  "type": "module",
+  "scripts": {
+    "migrate": "node src/index.js"
+  },
+  "dependencies": {
+    "mongodb": "^7.10.1",
+    "pg": "^8.23.1"
+  }
+}

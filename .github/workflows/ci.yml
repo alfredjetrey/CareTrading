@@ -1,0 +1,107 @@
+# =============================================================================
+# Continuous Integration - runs on every pull request and push to main.
+# Gates: lint -> unit tests (+coverage) -> dependency audit -> secret scan ->
+#        SAST (CodeQL, separate workflow) -> container build + vulnerability
+#        scan + SBOM -> IaC scan. Any failure blocks the merge.
+# =============================================================================
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read # least privilege by default; jobs opt in to more
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:coverage
+      - run: npm test -w frontend
+      - run: npm run build
+      - name: Dependency audit (fail on high/critical)
+        run: npm audit --audit-level=high --omit=dev
+
+  secrets-scan:
+    name: Secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  iac-scan:
+    name: IaC security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: hashicorp/setup-terraform@v3
+      - name: terraform fmt / validate
+        working-directory: deploy/aws/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+      - name: Trivy config scan (Terraform, Dockerfiles, compose, Bicep)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+  images:
+    name: Build & scan images
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { name: api-gateway, dockerfile: Dockerfile.service, workspace: services/api-gateway }
+          - { name: auth-service, dockerfile: Dockerfile.service, workspace: services/auth-service }
+          - { name: trading-service, dockerfile: Dockerfile.service, workspace: services/trading-service }
+          - { name: audit-service, dockerfile: Dockerfile.service, workspace: services/audit-service }
+          - { name: db-init, dockerfile: Dockerfile.service, workspace: database }
+          - { name: web, dockerfile: frontend/Dockerfile, workspace: frontend }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: WORKSPACE=${{ matrix.workspace }}
+          tags: caretrading/${{ matrix.name }}:${{ github.sha }}
+          load: true
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Vulnerability scan (fail on fixable HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: caretrading/${{ matrix.name }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: SBOM (CycloneDX)
+        uses: anchore/sbom-action@v0
+        with:
+          image: caretrading/${{ matrix.name }}:${{ github.sha }}
+          format: cyclonedx-json
+          artifact-name: sbom-${{ matrix.name }}.cdx.json

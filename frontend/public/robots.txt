@@ -1,0 +1,3 @@
+# Authenticated application: nothing to index.
+User-agent: *
+Disallow: /

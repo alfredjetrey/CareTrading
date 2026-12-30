@@ -1,0 +1,68 @@
+:root {
+  --navy: #062538; --navy2: #0b3d5c; --teal: #14b8a6; --bg: #f4f7fa; --text: #102a3a; --muted: #5b7083;
+  --border: #dbe4ec; --red: #c2362f; --amber: #b45309; --green: #0f8a5f; --violet: #6d28d9;
+  font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; }
+.top { background: var(--navy); color: #fff; padding: 16px 24px; }
+.top h1 { margin: 0; font-size: 20px; }
+.sub { margin: 4px 0 0; color: #cfe3ef; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 24px; background: #fff; border-bottom: 1px solid var(--border); }
+fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px 10px; margin: 0; min-width: 200px; }
+legend { font-weight: 700; color: var(--navy2); padding: 0 4px; }
+fieldset label { display: block; margin: 3px 0; cursor: pointer; }
+fieldset.disabled { opacity: 0.5; }
+.hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; max-width: 280px; }
+select, button { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: #fff; }
+button { background: var(--navy2); color: #fff; border-color: var(--navy2); cursor: pointer; margin-left: 6px; }
+button:disabled { opacity: 0.6; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 16px 24px; }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
+.canvas-wrap { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 8px; }
+svg { width: 100%; height: auto; display: block; }
+.caption { margin: 6px 8px; min-height: 20px; color: var(--navy2); font-weight: 600; }
+.panel { display: flex; flex-direction: column; gap: 16px; }
+.card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.card h2 { margin: 0 0 8px; font-size: 16px; color: var(--navy2); }
+.card h3 { margin: 12px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.card ul { margin: 4px 0; padding-left: 18px; }
+.card li { margin: 3px 0; }
+.muted { color: var(--muted); }
+.why { background: #ecfdf5; border-left: 3px solid var(--green); padding: 8px 10px; border-radius: 6px; }
+.legend-card { margin: 0 24px 16px; }
+.layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.layer { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.layer strong { color: var(--navy2); }
+.foot { text-align: center; color: var(--muted); padding: 8px 0 20px; font-size: 12px; }
+code { background: #eef3f7; padding: 0 4px; border-radius: 4px; }
+
+/* ---- SVG */
+.zone { fill: #f8fbfd; stroke: #9fb6c8; stroke-dasharray: 6 4; }
+.zone-label { font-size: 13px; font-weight: 700; fill: var(--navy2); }
+.zone.public { fill: #fff7ed; stroke: #f59e0b; }
+.zone.private { fill: #f0f9ff; stroke: #38bdf8; }
+.zone.data { fill: #f5f3ff; stroke: #8b5cf6; }
+.zone.ops { fill: #f0fdf4; stroke: #22c55e; }
+.zone.internet { fill: #fafafa; stroke: #cbd5e1; }
+.node rect { fill: #fff; stroke: var(--navy2); stroke-width: 1.5; rx: 10; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .12)); }
+.node.kind-user rect { fill: #eef2ff; stroke: #4f46e5; }
+.node.kind-threat rect { fill: #fef2f2; stroke: var(--red); }
+.node.kind-edge rect { fill: #fffbeb; stroke: var(--amber); }
+.node.kind-data rect { fill: #f5f3ff; stroke: var(--violet); }
+.node.kind-ops rect { fill: #f0fdf4; stroke: var(--green); }
+.node { cursor: pointer; }
+.node:hover rect, .node:focus rect { stroke-width: 3; }
+.node:focus { outline: none; }
+.node.selected rect { stroke: var(--teal); stroke-width: 3.5; }
+.node.active rect { stroke: var(--teal); stroke-width: 4; fill: #ccfbf1; }
+.node .title { font-weight: 700; font-size: 13px; fill: var(--text); }
+.node .subtitle { font-size: 11px; fill: var(--muted); }
+.node .badge rect.pill { fill: var(--navy2); rx: 6; stroke: none; stroke-width: 0; filter: none; }
+.badge text { fill: #fff; font-size: 9.5px; font-weight: 600; }
+.edge { stroke: #7b93a6; stroke-width: 1.8; fill: none; marker-end: url(#arrow); }
+.edge.blocked { stroke: var(--red); stroke-dasharray: 5 4; marker-end: url(#arrow-red); }
+.edge.ztna { stroke: var(--violet); stroke-width: 2.2; }
+.edge.active { stroke: var(--teal); stroke-width: 4; }
+.edge-label { font-size: 10px; fill: #47647a; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.blocked-x { fill: var(--red); font-weight: 800; font-size: 18px; }

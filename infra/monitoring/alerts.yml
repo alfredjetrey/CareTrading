@@ -1,0 +1,38 @@
+# Alert rules (route via Alertmanager / CloudWatch / Azure Monitor to on-call).
+groups:
+  - name: caretrading-availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job="caretrading"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.instance }} is down" }
+      - alert: HighErrorRate
+        expr: sum by (service) (rate(http_request_duration_seconds_count{status=~"5.."}[5m])) / sum by (service) (rate(http_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.service }} 5xx rate above 5%" }
+      - alert: HighLatencyP95
+        expr: histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.service }} p95 latency above 1s" }
+  - name: caretrading-security
+    rules:
+      - alert: CredentialStuffingSuspected
+        expr: sum(rate(security_events_total{type="login_failure"}[5m])) * 60 > 30
+        for: 2m
+        labels: { severity: high }
+        annotations: { summary: "More than 30 failed logins/minute - possible credential stuffing" }
+      - alert: RefreshTokenReuse
+        expr: increase(security_events_total{type="refresh_reuse"}[5m]) > 0
+        labels: { severity: high }
+        annotations: { summary: "Refresh token replay detected - possible session theft" }
+      - alert: HoneypotTriggered
+        expr: increase(security_events_total{type=~"block_honeypot.*"}[5m]) > 0
+        labels: { severity: medium }
+        annotations: { summary: "Scanner / bot hit a honeypot and was blocked" }
+      - alert: AuditTamperDetected
+        expr: increase(security_events_total{type="audit_tamper"}[5m]) > 0
+        labels: { severity: critical }
+        annotations: { summary: "Audit record failed integrity verification" }

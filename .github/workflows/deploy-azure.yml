@@ -1,0 +1,47 @@
+# Continuous Delivery to Azure (alternative target). Manual trigger.
+# Uses GitHub OIDC federated credentials - no client secrets stored.
+# Required: vars.AZURE_CLIENT_ID, vars.AZURE_TENANT_ID, vars.AZURE_SUBSCRIPTION_ID,
+#           vars.AZURE_RG, vars.ACR_NAME
+name: Deploy (Azure)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, prod]
+        default: staging
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build & push images to ACR
+        run: |
+          set -euo pipefail
+          az acr login -n "${{ vars.ACR_NAME }}"
+          REG="${{ vars.ACR_NAME }}.azurecr.io"
+          for spec in api-gateway:Dockerfile.service:services/api-gateway auth-service:Dockerfile.service:services/auth-service \
+                      trading-service:Dockerfile.service:services/trading-service audit-service:Dockerfile.service:services/audit-service \
+                      db-init:Dockerfile.service:database web:frontend/Dockerfile:frontend; do
+            IFS=: read -r name file ws <<< "$spec"
+            docker build -f "$file" --build-arg WORKSPACE="$ws" -t "$REG/caretrading/$name:${{ github.sha }}" .
+            docker push "$REG/caretrading/$name:${{ github.sha }}"
+          done
+      - name: Deploy Bicep
+        run: |
+          az deployment group create -g "${{ vars.AZURE_RG }}" -f deploy/azure/main.bicep \
+            -p environment=${{ inputs.environment }} registry=${{ vars.ACR_NAME }}.azurecr.io imageTag=${{ github.sha }} \
+            -p pgAdminPassword="$(az keyvault secret show --vault-name ${{ vars.AZURE_BOOTSTRAP_VAULT }} -n PG-ADMIN-PASSWORD --query value -o tsv)"

@@ -1,0 +1,11 @@
+# Copy to <env>.tfvars (git-ignored). Placeholders only.
+environment          = "staging"
+region               = "ca-central-1"
+exposure             = "public"       # "public" | "intranet"
+allow_external_users = false          # intranet only: AWS Verified Access for partners/remote users
+domain_name          = "trade.caretrading.example"
+acm_certificate_arn        = "arn:aws:acm:ca-central-1:111111111111:certificate/REPLACE"
+cloudfront_certificate_arn = "arn:aws:acm:us-east-1:111111111111:certificate/REPLACE"
+intranet_cidrs       = ["10.0.0.0/8"]
+alert_email          = "secops-alerts@caretrading.example"
+image_tag            = "set-by-ci"

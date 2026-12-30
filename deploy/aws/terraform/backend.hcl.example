@@ -1,0 +1,5 @@
+# terraform init -backend-config=backend.hcl
+bucket     = "caretrading-tfstate-REPLACE"
+key        = "caretrading/staging/terraform.tfstate"
+region     = "ca-central-1"
+kms_key_id = "alias/caretrading-tfstate"

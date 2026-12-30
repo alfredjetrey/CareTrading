@@ -1,0 +1,215 @@
+# =============================================================================
+# CareTrading - local, production-like stack.
+#   npm run setup && docker compose up --build    ->  http://localhost:8080
+#
+# Network segmentation mirrors the cloud design (see docs/architecture):
+#   edge     : web (nginx)  <->  api-gateway            (only web is published)
+#   backend  : api-gateway  <->  microservices          (internal, no egress)
+#   data     : microservices <-> PostgreSQL / MongoDB   (internal, no egress)
+#   ops      : Prometheus / Grafana scrape services     (Grafana on 127.0.0.1)
+# Every container: non-root, read-only rootfs, no Linux capabilities,
+# no-new-privileges, memory/CPU limits, health checks.
+# =============================================================================
+name: caretrading
+
+x-hardening: &hardening
+  read_only: true
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-node-service: &node-service
+  <<: *hardening
+  build: { context: ., dockerfile: Dockerfile.service, secrets: [extra_ca] }
+  deploy:
+    resources:
+      limits: { cpus: "0.50", memory: 512M }
+  environment: &node-env
+    NODE_ENV: production
+    LOG_LEVEL: info
+    TRUST_PROXY_HOPS: "2" # web(nginx) -> gateway -> service
+    INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?run npm run setup}
+    AUTH_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+    AUDIT_SERVICE_URL: http://audit-service:4003
+
+services:
+  # --------------------------------------------------------------- data tier
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: caretrading
+      POSTGRES_USER: ct_owner
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?run npm run setup}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    command: ["postgres", "-c", "password_encryption=scram-sha-256", "-c", "log_connections=on", "-c", "log_min_duration_statement=500", "-c", "shared_preload_libraries=pg_stat_statements"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ct_owner -d caretrading"]
+      interval: 5s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:8
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ct_root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?run npm run setup}
+    command: ["mongod", "--auth", "--bind_ip_all"]
+    volumes: [mongodata:/data/db]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # One-shot: migrations, least-privilege roles, Mongo collections/indexes.
+  db-init:
+    <<: *hardening
+    build: { context: ., dockerfile: Dockerfile.service, args: { WORKSPACE: database }, secrets: [extra_ca] }
+    restart: "no"
+    environment:
+      MIGRATOR_DATABASE_URL: postgres://ct_owner:${POSTGRES_OWNER_PASSWORD}@postgres:5432/caretrading
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?run npm run setup}
+      TRADING_DB_PASSWORD: ${TRADING_DB_PASSWORD:?run npm run setup}
+      MONGO_ADMIN_URL: mongodb://ct_root:${MONGO_ROOT_PASSWORD}@mongo:27017/?authSource=admin
+      MONGO_AUDIT_PASSWORD: ${MONGO_AUDIT_PASSWORD:?run npm run setup}
+      MONGO_TRADING_PASSWORD: ${MONGO_TRADING_PASSWORD:?run npm run setup}
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+
+  # ------------------------------------------------------------ microservices
+  auth-service:
+    <<: *node-service
+    build: { context: ., dockerfile: Dockerfile.service, args: { WORKSPACE: services/auth-service }, secrets: [extra_ca] }
+    environment:
+      <<: *node-env
+      PORT: "4001"
+      DATABASE_URL: postgres://ct_auth_app:${AUTH_DB_PASSWORD}@postgres:5432/caretrading
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?run npm run setup}
+      COOKIE_SECURE: "true"
+      # Demo seeding is refused by the code when NODE_ENV=production, so the
+      # local stack runs as "staging" for this one flag only.
+      NODE_ENV: staging
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+    networks: [backend, data]
+    depends_on: { db-init: { condition: service_completed_successfully } }
+    healthcheck: &hc
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4001/healthz"]
+      interval: 10s
+      retries: 10
+
+  trading-service:
+    <<: *node-service
+    build: { context: ., dockerfile: Dockerfile.service, args: { WORKSPACE: services/trading-service }, secrets: [extra_ca] }
+    environment:
+      <<: *node-env
+      PORT: "4002"
+      DATABASE_URL: postgres://ct_trading_app:${TRADING_DB_PASSWORD}@postgres:5432/caretrading
+      MONGO_URL: mongodb://ct_trading_svc:${MONGO_TRADING_PASSWORD}@mongo:27017/caretrading?authSource=caretrading
+      MONGO_DB: caretrading
+      STARTING_CASH: "100000.00" # demo funds per new trading account (CAD)
+    networks: [backend, data]
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      auth-service: { condition: service_healthy }
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4002/healthz"]
+
+  audit-service:
+    <<: *node-service
+    build: { context: ., dockerfile: Dockerfile.service, args: { WORKSPACE: services/audit-service }, secrets: [extra_ca] }
+    environment:
+      <<: *node-env
+      PORT: "4003"
+      AUDIT_HMAC_KEY: ${AUDIT_HMAC_KEY:?run npm run setup}
+      MONGO_URL: mongodb://ct_audit_svc:${MONGO_AUDIT_PASSWORD}@mongo:27017/caretrading?authSource=caretrading
+      MONGO_DB: caretrading
+    networks: [backend, data]
+    depends_on: { db-init: { condition: service_completed_successfully } }
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4003/healthz"]
+
+  api-gateway:
+    <<: *node-service
+    build: { context: ., dockerfile: Dockerfile.service, args: { WORKSPACE: services/api-gateway }, secrets: [extra_ca] }
+    environment:
+      <<: *node-env
+      PORT: "8080"
+      AUTH_SERVICE_URL: http://auth-service:4001
+      TRADING_SERVICE_URL: http://trading-service:4002
+      CORS_ORIGINS: http://localhost:8080,http://localhost:5173
+      TRUST_PROXY_HOPS: "1" 
+    networks: [edge, backend]
+    depends_on:
+      auth-service: { condition: service_healthy }
+      trading-service: { condition: service_healthy }
+      audit-service: { condition: service_healthy }
+    healthcheck:
+      <<: *hc
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+
+  # ------------------------------------------------------------------ web tier
+  web:
+    <<: *hardening
+    build: { context: ., dockerfile: frontend/Dockerfile, secrets: [extra_ca] }
+    tmpfs: ["/tmp:size=32m,uid=101,gid=101"]
+    ports: ["8080:8080"]
+    networks: [edge]
+    depends_on: { api-gateway: { condition: service_healthy } }
+
+  # ------------------------------------------------------- observability (ops)
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+    networks: [backend, ops]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run npm run setup}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]  # loopback only - never exposed to the LAN
+    networks: [ops]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  backend: { internal: true }
+  data: { internal: true }
+  ops: {}
+
+# Extra CA certificates for corporate TLS-inspecting proxies, used ONLY during
+# image builds (BuildKit secret). Empty file = not needed. See README.
+secrets:
+  extra_ca:
+    file: ./certs/extra-ca.pem
+
+volumes:
+  pgdata: {}
+  mongodata: {}

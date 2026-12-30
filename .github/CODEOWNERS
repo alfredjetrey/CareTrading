@@ -1,0 +1,7 @@
+# Security-sensitive paths require review from the security team.
+*                         @caretrading/engineering
+/packages/shared/         @caretrading/security
+/services/auth-service/   @caretrading/security
+/database/                @caretrading/dba @caretrading/security
+/deploy/                  @caretrading/platform @caretrading/security
+/.github/                 @caretrading/platform

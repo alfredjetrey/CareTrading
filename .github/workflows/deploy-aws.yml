@@ -1,0 +1,101 @@
+# =============================================================================
+# Continuous Delivery to AWS.
+#  - Authenticates with GitHub OIDC -> short-lived IAM role (NO long-lived keys).
+#  - staging deploys automatically after CI on main; prod requires a manual
+#    approval through the GitHub "prod" environment protection rules.
+#  - Images are tagged with the immutable git SHA; Terraform rolls ECS forward,
+#    and the ECS deployment circuit breaker rolls back automatically on failure.
+# Required configuration (per GitHub environment):
+#   vars.AWS_ROLE_ARN, vars.AWS_REGION, vars.TF_BACKEND (backend.hcl contents),
+#   vars.TF_VARS (tfvars contents)
+# =============================================================================
+name: Deploy (AWS)
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [staging, prod]
+        default: staging
+
+permissions:
+  contents: read
+  id-token: write # OIDC
+
+concurrency:
+  group: deploy-aws-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false # never interrupt a deploy midway
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'staging' }}
+    env:
+      TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build & push images (linux/arm64 for Graviton)
+        run: |
+          set -euo pipefail
+          REG=${{ steps.ecr.outputs.registry }}
+          build() { docker buildx build --platform linux/arm64 --provenance=true --sbom=true \
+                     -f "$2" --build-arg WORKSPACE="$3" -t "$REG/caretrading/$1:$TAG" --push . ; }
+          build api-gateway     Dockerfile.service  services/api-gateway
+          build auth-service    Dockerfile.service  services/auth-service
+          build trading-service Dockerfile.service  services/trading-service
+          build audit-service   Dockerfile.service  services/audit-service
+          build db-init         Dockerfile.service  database
+          build web             frontend/Dockerfile frontend
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform apply
+        working-directory: deploy/aws/terraform
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${{ vars.TF_BACKEND }}" > backend.hcl
+          printf '%s\n' "${{ vars.TF_VARS }}" > env.tfvars
+          terraform init -backend-config=backend.hcl -input=false
+          terraform apply -input=false -auto-approve -var-file=env.tfvars -var="image_tag=$TAG"
+
+      - name: Run database migrations (one-shot ECS task)
+        working-directory: deploy/aws/terraform
+        run: |
+          set -euo pipefail
+          CLUSTER=$(terraform output -raw ecs_cluster)
+          TASKDEF=$(terraform output -raw db_init_task_definition)
+          SUBNETS=$(terraform output -json private_subnets | jq -r 'join(",")')
+          SG=$(terraform output -raw services_security_group)
+          ARN=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$TASKDEF" --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$ARN"
+          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$ARN" --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$CODE" = "0" || { echo "db-init failed with exit code $CODE"; exit 1; }
+
+      - name: Wait for services to stabilise
+        working-directory: deploy/aws/terraform
+        run: |
+          CLUSTER=$(terraform output -raw ecs_cluster)
+          aws ecs wait services-stable --cluster "$CLUSTER" --services web gateway auth trading audit

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>CareTrading Inc - Secure Architecture (interactive)</title>
+    <meta name="claude:search" content="Interactive cloud network architecture diagram for a demo international trading platform (rice, agricultural commodities, recycled paper, consumer products, logistics, East African supply chain) on AWS. Toggle between a public-facing website and an intranet-only deployment, allow external users through zero-trust access, click components to read their security controls, and animate request traces such as a login or a bot attack being blocked. A clickable SVG reference architecture with WAF, load balancer, microservices and databases." />
+    <!-- External CSS/JS only: compatible with the app's strict Content-Security-Policy. -->
+    <link rel="stylesheet" href="architecture.css" />
+    <script defer src="architecture.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>CareTrading Inc · Secure Network Architecture</h1>
+        <p class="sub">Interactive reference design (AWS, ca-central-1). Choose a deployment mode, click any component for its security controls, or trace a request end to end.</p>
+      </div>
+    </header>
+
+    <section class="controls" aria-label="Diagram options">
+      <fieldset>
+        <legend>Exposure</legend>
+        <label><input type="radio" name="exposure" value="public" checked /> Public-facing website</label>
+        <label><input type="radio" name="exposure" value="intranet" /> Intranet only</label>
+      </fieldset>
+      <fieldset id="external-fs">
+        <legend>External users</legend>
+        <label><input type="checkbox" id="external" /> Allow external users (partners / remote staff)</label>
+        <p class="hint" id="external-hint"></p>
+      </fieldset>
+      <fieldset>
+        <legend>Overlays</legend>
+        <label><input type="checkbox" id="show-controls" checked /> Security control badges</label>
+        <label><input type="checkbox" id="show-ports" checked /> Ports &amp; protocols</label>
+      </fieldset>
+      <fieldset>
+        <legend>Trace a request</legend>
+        <select id="scenario" aria-label="Scenario"></select>
+        <button type="button" id="play">▶ Play</button>
+      </fieldset>
+    </section>
+
+    <main class="layout">
+      <div class="canvas-wrap">
+        <svg id="diagram" viewBox="0 0 1240 800" role="img" aria-labelledby="diagram-title">
+          <title id="diagram-title">CareTrading network architecture diagram</title>
+        </svg>
+        <p id="caption" class="caption" aria-live="polite">Click a component to see how it is secured.</p>
+      </div>
+      <aside class="panel">
+        <section id="details" class="card">
+          <h2>Component details</h2>
+          <p class="muted">Select a component in the diagram.</p>
+        </section>
+        <section id="rationale" class="card"></section>
+      </aside>
+    </main>
+
+    <section class="card legend-card">
+      <h2>Defense in depth - layer by layer</h2>
+      <div id="layers" class="layers"></div>
+    </section>
+
+    <footer class="foot">CareTrading Inc demo · Architecture is generated from the same choices as <code>deploy/aws/terraform</code> (<code>exposure</code>, <code>allow_external_users</code>).</footer>
+  </body>
+</html>

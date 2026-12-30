@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: CareTrading API
+  version: 1.0.0
+  description: |
+    Public API exposed through the API gateway under /api. Any front-end framework
+    (React, Angular, Vue) can consume it.
+    - Send `X-Requested-With: caretrading` on every request (anti-CSRF).
+    - Send `Authorization: Bearer <accessToken>` on protected routes.
+    - The refresh token travels only in an HttpOnly cookie; JavaScript never sees it.
+    - Every error uses the envelope `{ error: { code, message, details?, requestId } }`.
+servers:
+  - url: /api
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: UNAUTHORIZED }
+            message: { type: string }
+            details: { type: array, items: { type: object, properties: { path: { type: string }, message: { type: string } } } }
+            requestId: { type: string, format: uuid }
+    Role: { type: string, enum: [admin, trader, auditor] }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string, pattern: '^[a-z0-9._-]{3,32}$' }
+        displayName: { type: string, maxLength: 64 }
+        role: { $ref: '#/components/schemas/Role' }
+        status: { type: string, enum: [active, disabled] }
+        lastLoginAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+    Session:
+      type: object
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, const: Bearer }
+        expiresIn: { type: integer, example: 600 }
+        user: { $ref: '#/components/schemas/User' }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        symbol: { type: string }
+        side: { type: string, enum: [BUY, SELL] }
+        quantity: { type: integer }
+        price: { type: string, description: Decimal string }
+        status: { type: string, enum: [FILLED, REJECTED] }
+        rejectReason: { type: [string, 'null'], enum: [INSUFFICIENT_FUNDS, INSUFFICIENT_HOLDINGS, null] }
+        createdAt: { type: string, format: date-time }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+paths:
+  /auth/register:
+    post:
+      security: []
+      summary: Self-register (always role "trader")
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, displayName, password]
+              properties:
+                username: { type: string }
+                displayName: { type: string }
+                password: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        '201': { description: Created }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      security: []
+      summary: Sign in; sets the rotating refresh cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [username, password], properties: { username: { type: string }, password: { type: string } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/refresh:
+    post:
+      security: []
+      summary: Exchange the refresh cookie for a new access token (rotates the cookie)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post: { security: [], summary: Revoke the session, responses: { '204': { description: No content } } }
+  /auth/me:
+    get: { summary: Current user, responses: { '200': { description: OK }, '401': { $ref: '#/components/responses/Error' } } }
+  /auth/change-password:
+    post:
+      summary: Change password (revokes all sessions)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false, properties: { currentPassword: { type: string }, newPassword: { type: string } } } } }
+      responses: { '204': { description: Changed }, '400': { $ref: '#/components/responses/Error' }, '401': { $ref: '#/components/responses/Error' } }
+  /auth/users:
+    get:
+      summary: List users (admin)
+      parameters:
+        - { in: query, name: limit, schema: { type: integer, maximum: 100 } }
+        - { in: query, name: offset, schema: { type: integer } }
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' } }
+  /auth/users/{id}:
+    patch:
+      summary: Change role or status (admin; not self)
+      parameters: [{ in: path, name: id, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, additionalProperties: false, properties: { role: { $ref: '#/components/schemas/Role' }, status: { type: string, enum: [active, disabled] } } } } }
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /trading/sectors:
+    get: { summary: 'Business areas (Rice Trading, Agricultural Trading, Paper Recycling, Consumer Products, International Logistics, Africa Supply Chain)', responses: { '200': { description: OK } } }
+  /trading/instruments:
+    get: { summary: 'Product catalogue: business area, unit of trade, trade lane (origin, destination), reference price, required licence, CO2e avoided per unit', responses: { '200': { description: OK } } }
+  /trading/quotes:
+    get: { summary: Live quotes, responses: { '200': { description: OK } } }
+  /trading/quotes/{symbol}/history:
+    get:
+      summary: Price history
+      parameters:
+        - { in: path, name: symbol, required: true, schema: { type: string, pattern: '^[A-Z]{2,6}$' } }
+        - { in: query, name: limit, schema: { type: integer, maximum: 500 } }
+      responses: { '200': { description: OK } }
+  /trading/portfolio:
+    get: { summary: 'Inventory (trader): positions with sector and unit, value by sector, CO2e avoided', responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' } } }
+  /trading/orders:
+    post:
+      summary: Place a market order (trader). The price is set by the server. Regulated products are REJECTED (LICENCE_REQUIRED) unless the account holds the licence.
+      parameters: [{ in: header, name: Idempotency-Key, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [symbol, side, quantity]
+              properties:
+                symbol: { type: string, pattern: '^[A-Z]{2,6}$' }
+                side: { type: string, enum: [BUY, SELL] }
+                quantity: { type: integer, minimum: 1, maximum: 10000 }
+      responses:
+        '201': { description: Executed or rejected, content: { application/json: { schema: { type: object, properties: { order: { $ref: '#/components/schemas/Order' }, replayed: { type: boolean } } } } } }
+        '200': { description: Idempotent replay of an earlier request }
+        '400': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+    get:
+      summary: Own orders (keyset pagination)
+      parameters:
+        - { in: query, name: limit, schema: { type: integer, maximum: 100 } }
+        - { in: query, name: cursor, schema: { type: string } }
+      responses: { '200': { description: OK } }
+  /trading/admin/orders:
+    get: { summary: All orders (admin, auditor), responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' } } }
+  /trading/licences:
+    get: { summary: Regulated-goods licences held by the caller (trader), responses: { '200': { description: OK } } }
+  /trading/admin/licences:
+    get: { summary: All licence grants plus the list of grantable licences (admin, auditor), responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' } } }
+  /trading/admin/licences/{userId}/{licence}:
+    parameters:
+      - { in: path, name: userId, required: true, schema: { type: string, format: uuid } }
+      - { in: path, name: licence, required: true, schema: { type: string, enum: [SFC_LICENCE] } }
+    put: { summary: Grant a licence (admin; never to self; audited), responses: { '201': { description: Granted }, '200': { description: Already held }, '403': { $ref: '#/components/responses/Error' } } }
+    delete: { summary: Revoke a licence (admin; never self; audited), responses: { '200': { description: Revoked }, '404': { $ref: '#/components/responses/Error' } } }
+  /audit/events:
+    get:
+      summary: Audit trail with integrity verification (admin, auditor)
+      parameters:
+        - { in: query, name: type, schema: { type: string } }
+        - { in: query, name: outcome, schema: { type: string, enum: [success, failure, denied] } }
+        - { in: query, name: before, schema: { type: string, format: date-time } }
+        - { in: query, name: limit, schema: { type: integer, maximum: 200 } }
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' } }
