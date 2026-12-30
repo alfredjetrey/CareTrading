@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Build the SPA, then serve it from an UNPRIVILEGED nginx with strict headers.
 # Build context = repository root (needs the workspace lockfile).
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY frontend/package.json frontend/
