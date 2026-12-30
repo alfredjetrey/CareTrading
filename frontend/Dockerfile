@@ -12,7 +12,7 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 COPY frontend frontend
 RUN npm run build -w frontend
 
-FROM nginxinc/nginx-unprivileged:1.29-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime
 ENV API_UPSTREAM=api-gateway:8080 \
     TRUSTED_PROXY_CIDR=10.0.0.0/8
 USER root
