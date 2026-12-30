@@ -68,7 +68,7 @@ jobs:
           build db-init         Dockerfile.service  database
           build web             frontend/Dockerfile frontend
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
 
       - name: Terraform apply
         working-directory: deploy/aws/terraform
