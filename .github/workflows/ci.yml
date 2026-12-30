@@ -59,7 +59,7 @@ jobs:
           terraform init -backend=false
           terraform validate
       - name: Trivy config scan (Terraform, Dockerfiles, compose, Bicep)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: .
@@ -93,7 +93,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
       - name: Vulnerability scan (fail on fixable HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: caretrading/${{ matrix.name }}:${{ github.sha }}
           severity: HIGH,CRITICAL
